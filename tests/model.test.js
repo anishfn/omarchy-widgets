@@ -3420,6 +3420,7 @@ test("an address is only ever sent to its own chain's node", () => {
     Model.cryptoBalanceCommand("litecoin", "LYEe8FaGPsvTtwjQzfLguSFZLCZscpYAcw"),
     Model.cryptoBalanceCommand("ethereum", "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045"),
     Model.cryptoBalanceCommand("solana", "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"),
+    Model.cryptoBalanceCommand("nano", NANO_ADDRESS),
     Model.cryptoPriceCommand(["bitcoin"], ["usd"])
   ]
   for (const command of every) {
@@ -3590,6 +3591,67 @@ test("the crypto card declares every host it can reach", () => {
     Model.cryptoChainNames().map((n) => Model.cryptoChain(n).host))
   for (const host of entry.network) {
     assert.ok(known.includes(host), `${host} is declared but nothing reaches it`)
+  }
+})
+
+// Nano's genesis account: a real, well-known address.
+const NANO_ADDRESS = "nano_3t6k35gi95xu6tergt6p69ck76ogmitsa8mnijtpxm9fkcm736xtoncuohr3"
+
+// The shape a Nano node answers `account_balance` with: decimal strings of
+// raw (1e30 raw to the XNO), and the receivable amount under both names.
+const NANO_BODY = JSON.stringify({
+  balance: "116024995745747584010554620134",
+  pending: "1698024525621901965484005261312",
+  receivable: "1698024525621901965484005261312"
+})
+
+test("a Nano address is nano_ or xrb_ and Nano's own alphabet, and nothing else", () => {
+  assert.equal(Model.isSafeCryptoAddress("nano", NANO_ADDRESS), true)
+  assert.equal(Model.isSafeCryptoAddress("nano", NANO_ADDRESS.replace("nano_", "xrb_")), true)
+  for (const bad of [
+    NANO_ADDRESS.replace("nano_", "xno_"),
+    NANO_ADDRESS.slice(0, -1),
+    NANO_ADDRESS + "3",
+    NANO_ADDRESS.slice(0, -1) + "v",
+    NANO_ADDRESS.slice(0, -1) + "0",
+    NANO_ADDRESS.toUpperCase(),
+    NANO_ADDRESS.replace("nano_3", "nano_5"),
+    NANO_ADDRESS + "\"",
+    "nano_../../etc/passwd",
+    ""
+  ]) {
+    assert.equal(Model.isSafeCryptoAddress("nano", bad), false, `nano took ${bad}`)
+  }
+})
+
+test("a Nano balance is asked for with the node RPC's own action", () => {
+  const command = Model.cryptoBalanceCommand("nano", NANO_ADDRESS)
+  assert.equal(command[command.length - 1], "https://rainstorm.city/api")
+  assert.deepEqual(JSON.parse(command[command.indexOf("-d") + 1]),
+    { action: "account_balance", account: NANO_ADDRESS })
+  assert.equal(Model.cryptoBalanceCommand("nano", "nano_1"), null)
+})
+
+test("a Nano balance counts what is receivable, in whole XNO", () => {
+  // 0.116... XNO pocketed plus 1.698... XNO sent and not yet received.
+  assert.ok(Math.abs(Model.parseCryptoBalance("nano", NANO_BODY) - 1.8140495213676495) < 1e-12)
+  assert.equal(Model.parseCryptoBalance("nano", { balance: "0", receivable: "0" }), 0)
+  // An older node that only says `pending` means the same figure.
+  assert.equal(Model.parseCryptoBalance("nano",
+    { balance: "1000000000000000000000000000000", pending: "500000000000000000000000000000" }), 1.5)
+  assert.equal(Model.parseCryptoBalance("nano", { balance: "2000000000000000000000000000000" }), 2)
+  for (const raw of [
+    { error: "Bad account number" },
+    { balance: 1e30 },
+    { balance: "-1" },
+    { balance: "1e30" },
+    { balance: "12", receivable: "lots" },
+    { balance: "1".repeat(41) },
+    { receivable: "1" },
+    "not json",
+    null
+  ]) {
+    assert.equal(Model.parseCryptoBalance("nano", raw), null, `nano took ${JSON.stringify(raw)}`)
   }
 })
 

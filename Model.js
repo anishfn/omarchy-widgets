@@ -267,7 +267,7 @@ function catalog() {
       // the chain itself. An address is only ever sent to its own chain's
       // node, and never to the price host.
       network: ["api.coingecko.com", "mempool.space", "litecoinspace.org",
-        "ethereum-rpc.publicnode.com", "api.mainnet-beta.solana.com"],
+        "ethereum-rpc.publicnode.com", "api.mainnet-beta.solana.com", "rainstorm.city"],
       settings: [
         {
           key: "chain",
@@ -278,7 +278,8 @@ function catalog() {
             { value: "bitcoin", label: "Bitcoin" },
             { value: "ethereum", label: "Ethereum" },
             { value: "solana", label: "Solana" },
-            { value: "litecoin", label: "Litecoin" }
+            { value: "litecoin", label: "Litecoin" },
+            { value: "nano", label: "Nano" }
           ]
         },
         {
@@ -3656,14 +3657,14 @@ function numberOrNaN(value) {
 // card is a plain ticker instead, which costs nothing to support: only the
 // middle line changes, and it is the shape most people actually want.
 //
-// Four chains, two request shapes. Bitcoin and Litecoin are both read through
+// Five chains, three request shapes. Bitcoin and Litecoin are both read through
 // an Esplora API -- mempool.space and litecoinspace.org, which is its Litecoin
 // fork -- and answer identically, so they share a parser. Ethereum and Solana
-// each take a JSON-RPC POST. A fifth chain is a row in this table, not a new
-// code path.
+// each take a JSON-RPC POST. Nano takes the node RPC's own POST, an `action`
+// rather than a `method`, answered by a public node (rainstorm.city).
 //
 // `decimals` is the offset of the chain's smallest unit: 1e8 for a satoshi or
-// a litoshi, 1e18 for wei, 1e9 for a lamport.
+// a litoshi, 1e18 for wei, 1e9 for a lamport, 1e30 for a Nano raw.
 //
 // None of these hosts wants an API key, which is the only reason a wallpaper
 // decoration can talk to them at all -- there is nowhere here to keep a
@@ -3706,6 +3707,17 @@ var CRYPTO_CHAINS = {
     host: "api.mainnet-beta.solana.com",
     endpoint: "https://api.mainnet-beta.solana.com",
     pattern: /^[1-9A-HJ-NP-Za-km-z]{32,44}$/
+  },
+  nano: {
+    coin: "nano",
+    symbol: "XNO",
+    decimals: 30,
+    kind: "nano",
+    host: "rainstorm.city",
+    endpoint: "https://rainstorm.city/api",
+    // nano_ (or the older xrb_) and 60 characters of Nano's base32 alphabet,
+    // which has no 0, 2, l or v.
+    pattern: /^(nano|xrb)_[13][13-9a-km-uw-z]{59}$/
   }
 }
 
@@ -3843,7 +3855,7 @@ function cryptoCurrenciesInUse(config) {
 }
 
 // The command lines live here rather than in Service.qml, unlike the other
-// fetchers, for one reason: four chains times two request shapes is exactly
+// fetchers, for one reason: five chains times three request shapes is exactly
 // the kind of thing that is wrong in one branch and right in three, and here
 // it can be tested. Everything interpolated has already been through
 // `isSafeCryptoAddress`, and is checked again by the caller before it runs.
@@ -3854,7 +3866,7 @@ function cryptoCurrenciesInUse(config) {
 // node. Without them a courtesy endpoint could answer a balance lookup with a
 // redirect, and curl would happily carry the address -- which for Bitcoin and
 // Litecoin sits in the URL path -- to whatever host the redirect named. There
-// is no legitimate redirect on any of these five endpoints, so the number of
+// is no legitimate redirect on any of these six endpoints, so the number of
 // hops allowed is none.
 //
 // `--max-filesize` is the calendar's rule applied here: this body is about to
@@ -3874,7 +3886,9 @@ function cryptoBalanceCommand(chain, address) {
   }
   var body = entry.kind === "evm"
     ? JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getBalance", params: [address, "latest"] })
-    : JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getBalance", params: [address] })
+    : entry.kind === "nano"
+      ? JSON.stringify({ action: "account_balance", account: address })
+      : JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getBalance", params: [address] })
   return timeout.concat(CRYPTO_CURL_FLAGS,
     ["-X", "POST", "-H", "content-type: application/json", "-d", body, entry.endpoint])
 }
@@ -3944,6 +3958,28 @@ function parseHexBalance(data, decimals) {
   return wei / Math.pow(10, decimals)
 }
 
+// A Nano node answers with decimal strings of raw, up to 39 digits -- past what
+// a double holds exactly, which does not matter for the same reason as wei
+// above. `receivable` is what was sent to the account and not yet pocketed by
+// its wallet; it is counted, as the Esplora parser counts the mempool, because
+// it is the account's money and every Nano wallet shows it. Older nodes call
+// the same figure `pending`.
+function parseNanoBalance(data, decimals) {
+  if (!isPlainObject(data) || typeof data.balance !== "string") return null
+  var waiting = typeof data.receivable === "string" ? data.receivable : data.pending
+  if (!/^[0-9]{1,40}$/.test(data.balance)) return null
+  if (waiting !== undefined && (typeof waiting !== "string" || !/^[0-9]{1,40}$/.test(waiting))) return null
+  return rawToWhole(data.balance, decimals) + rawToWhole(waiting || "0", decimals)
+}
+
+// "1500000000000000000000000000000" raw is "1.5" XNO: the decimal point is put
+// into the digits rather than dividing by 1e30, which is not exact in a double
+// and turns 1.5 into 1.5000000000000002.
+function rawToWhole(digits, decimals) {
+  var padded = digits.length > decimals ? digits : new Array(decimals - digits.length + 2).join("0") + digits
+  return Number(padded.slice(0, padded.length - decimals) + "." + padded.slice(padded.length - decimals))
+}
+
 function parseLamportBalance(data, decimals) {
   if (!isPlainObject(data) || !isPlainObject(data.result)) return null
   var lamports = Number(data.result.value)
@@ -3964,6 +4000,7 @@ function parseCryptoBalance(chain, raw) {
   var amount
   if (entry.kind === "esplora") amount = parseEsploraBalance(data, entry.decimals)
   else if (entry.kind === "evm") amount = parseHexBalance(data, entry.decimals)
+  else if (entry.kind === "nano") amount = parseNanoBalance(data, entry.decimals)
   else amount = parseLamportBalance(data, entry.decimals)
   if (amount === null || amount < 0 || amount > MAX_CRYPTO_AMOUNT) return null
   return amount

@@ -97,7 +97,7 @@ plugins land disabled.
 | **Weather** | Now, today's range, and the condition | `wttr.in` |
 | **GitHub** | A year of contributions, as many weeks as the card holds | `github.com` |
 | **Repo pulse** | Stars, forks, issues and open PRs; the name opens the repo | `api.github.com` |
-| **Crypto** | A wallet's balance and what it is worth, or just the coin's price | four chains, `api.coingecko.com` |
+| **Crypto** | A wallet's balance and what it is worth, or just the coin's price | five chains, `api.coingecko.com` |
 | **Calendar** | What is next, how long you have, and where it falls in the day | `calendar.google.com` |
 | **Todos** | Today's list, from a text file. Tick things off; the title opens it | local (a file) |
 | **Music** | What is playing, how far in, and the transport for it | local (MPRIS) |
@@ -614,8 +614,8 @@ per address, two per repository every half hour.
 
 What a wallet holds, and what that is worth.
 
-Click it in the editor and pick a **Chain** — Bitcoin, Ethereum, Solana or
-Litecoin — then paste an **Address**. **Currency** picks the money it is
+Click it in the editor and pick a **Chain** — Bitcoin, Ethereum, Solana,
+Litecoin or Nano — then paste an **Address**. **Currency** picks the money it is
 valued in, and **Label** overrides the ticker symbol above the number.
 
 ```
@@ -670,6 +670,7 @@ Two kinds of request, to different places, for different reasons.
 | Litecoin balance | `litecoinspace.org` | every 10 minutes |
 | Ethereum balance | `ethereum-rpc.publicnode.com` | every 10 minutes |
 | Solana balance | `api.mainnet-beta.solana.com` | every 10 minutes |
+| Nano balance | `rainstorm.city` (a public Nano node) | every 10 minutes |
 
 **Prices are one request per currency, for the whole desktop.** Six crypto
 cards priced in dollars is a single call, not six — the service asks for every
